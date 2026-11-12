@@ -272,12 +272,12 @@ fn capture(r: &PreviewReq) -> Option<(String, Preview)> {
     let lines: Vec<&str> = body.lines().collect();
     let rows = app::crop(&lines, cy, r.height as usize);
     let cursor = (visible && cy >= rows.start).then(|| (cx, (cy - rows.start) as u16));
-    let shown = &lines[rows];
-    let mut text = ratatui::text::Text::default();
-    for l in shown {
-        // Parse line by line so a style never leaks onto the next row.
-        text.lines.extend(app::strip_osc(l).into_text().map(|t| t.lines).unwrap_or_default());
-    }
+    let shown = &lines[rows.clone()];
+    // Parse every row together: tmux writes a style only where it changes, so a highlight
+    // across rows is set once, on its first row.
+    let all: String = lines.iter().map(|l| app::strip_osc(l) + "\n").collect();
+    let mut text = all.into_text().unwrap_or_default();
+    text.lines = text.lines.drain(..).skip(rows.start).take(rows.len()).collect();
     let raw = format!("{cursor:?}{}", shown.join("\n"));
     Some((raw, Preview { pane: r.pane.clone(), text, cursor }))
 }
@@ -510,5 +510,14 @@ mod tests {
         let off = m(false, false, false, false);
         assert!(!off.wants(Other));
         assert!(!m(true, true, true, false).wants(Other));
+    }
+
+    #[test]
+    fn style_carries_across_rows() {
+        use ansi_to_tui::IntoText;
+        use ratatui::style::Color;
+        let t = "a\x1b[48;5;66mb\n  \x1b[49mc\n".into_text().unwrap();
+        assert_eq!(t.lines[1].spans[0].style.bg, Some(Color::Indexed(66)));
+        assert_eq!(t.lines[1].spans.last().unwrap().style.bg, Some(Color::Reset));
     }
 }
