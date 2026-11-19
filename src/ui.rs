@@ -4,15 +4,13 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use std::time::{Duration, SystemTime};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
 
 const KEYS: &[(&str, &str)] = &[
     ("j/k ↑/↓", "move the selection (or click an agent)"),
     ("ctrl+u/d", "scroll the preview a page"),
     ("ctrl+y/e", "scroll the preview a little (or the mouse wheel)"),
     ("tab", "next agent that needs you (shift+tab: previous)"),
-    ("/", "filter by name, branch or title (enter keeps)"),
-    ("esc", "clear the filter"),
     ("i", "insert mode: keys go to the agent"),
     ("ctrl+q", "back to the list from insert mode"),
     ("enter", "jump to the agent's pane and quit"),
@@ -59,21 +57,13 @@ pub fn draw(f: &mut Frame, app: &App) {
 
     let (footer, style) = if app.insert {
         (" INSERT · ctrl+q back to list".into(), Style::new().fg(Color::Green).bold())
-    } else if app.filtering {
-        (format!(" /{}", app.filter), Style::new().fg(Color::Yellow))
     } else if let Some(e) = &app.error {
         (format!(" workmux failed: {e}"), Style::new().fg(Color::Red))
-    } else if !app.filter.is_empty() {
-        (format!(" /{} · esc clears", app.filter), Style::new().fg(Color::Yellow).dim())
     } else {
-        (" i to type · / filter · ? keys".into(), Style::new().dim())
+        (" i to type · ? keys".into(), Style::new().dim())
     };
     let footer_row = Rect { y: list.y + list.height, height: 1, ..list };
     f.render_widget(Paragraph::new(shorten(&footer, list.width as usize)).style(style), footer_row);
-    if app.filtering {
-        let x = (footer.width() as u16).min(footer_row.width.saturating_sub(1));
-        f.set_cursor_position((footer_row.x + x, footer_row.y));
-    }
     let inner = preview_area(area);
     let divider = Rect { x: inner.x - 1, width: 1, ..area };
     f.render_widget(Block::new().borders(Borders::LEFT).border_style(style), divider);
@@ -162,16 +152,14 @@ pub fn agent_at(app: &App, area: Rect, y: u16) -> Option<usize> {
 
 fn draw_list(f: &mut Frame, app: &App, area: Rect) {
     if app.agents.is_empty() {
-        let msg = if !app.filter.is_empty() {
-            format!(" no agents match /{}", app.filter)
-        } else if app.error.is_some() {
-            " could not list agents".into()
+        let msg = if app.error.is_some() {
+            " could not list agents"
         } else if !app.loaded {
-            " loading…".into()
+            " loading…"
         } else {
-            " no agents or sessions".into()
+            " no agents or sessions"
         };
-        f.render_widget(Paragraph::new(shorten(&msg, area.width as usize)).style(Style::new().dim()), area);
+        f.render_widget(Paragraph::new(shorten(msg, area.width as usize)).style(Style::new().dim()), area);
         return;
     }
     let rows = list_rows(app);
@@ -260,23 +248,6 @@ mod tests {
     }
 
     #[test]
-    fn filter_footer() {
-        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 4)).unwrap();
-        let footer = |term: &ratatui::Terminal<ratatui::backend::TestBackend>| {
-            (0..18).map(|x| term.backend().buffer()[(x, 3)].symbol()).collect::<String>()
-        };
-        // Typing: the filter, with the cursor right after it.
-        let app = crate::app::App { filter: "api".into(), filtering: true, ..Default::default() };
-        term.draw(|f| super::draw(f, &app)).unwrap();
-        assert_eq!(footer(&term), " /api             ");
-        term.backend_mut().assert_cursor_position((5, 3));
-        // Kept: the filter and how to clear it.
-        let app = crate::app::App { filter: "api".into(), ..Default::default() };
-        term.draw(|f| super::draw(f, &app)).unwrap();
-        assert_eq!(footer(&term), " /api · esc clears");
-    }
-
-    #[test]
     fn empty_and_error() {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 4)).unwrap();
         let mut rows = |app: &crate::app::App| {
@@ -288,8 +259,6 @@ mod tests {
         assert_eq!(rows(&crate::app::App::default()).0, " loading…");
         let app = crate::app::App { loaded: true, ..Default::default() };
         assert_eq!(rows(&app).0, " no agents or ses…");
-        let app = crate::app::App { loaded: true, filter: "x".into(), ..Default::default() };
-        assert_eq!(rows(&app).0, " no agents match …");
         // A failed poll: said in the list and, in red, in the footer.
         let app = crate::app::App { error: Some("boom".into()), ..Default::default() };
         let (list, footer, fg) = rows(&app);

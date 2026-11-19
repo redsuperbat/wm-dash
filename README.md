@@ -23,8 +23,6 @@ In the list:
 | `ctrl+y` / `ctrl+e`, mouse wheel | Scroll the preview a little |
 | Mouse over the preview | Select text and click, as in the agent's pane |
 | `tab` / `shift+tab` | Select the next / previous agent that needs you: waiting, interrupted, done or no status |
-| `/` | Filter the list by name, branch or title as you type; `enter` keeps the filter, `esc` drops it |
-| `esc` | Clear the filter |
 | `i` | Insert mode: keys go to the agent |
 | `enter` | Jump to the agent's pane and quit |
 | `l` | Open lazygit in the agent's working directory |
