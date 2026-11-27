@@ -222,8 +222,13 @@ fn run() -> Result<()> {
                 }
                 let _ = refresh_tx.send(());
             }
-            // An empty session has no agent to remove; its pane is yours.
-            (Some(Action::Remove), Some(a)) if a.session_only => {}
+            (Some(Action::Remove), Some(a)) => match remove(&a) {
+                Ok(()) => {
+                    let _ = refresh_tx.send(());
+                }
+                // Shown in the footer until the next poll.
+                Err(e) => app.error = Some(e),
+            },
             (Some(action), Some(a)) => {
                 suspend(&mut terminal, &pause_tx, || run_external(&action, &a))?;
                 let _ = refresh_tx.send(());
@@ -257,6 +262,21 @@ fn handle_key(app: &mut App, k: KeyEvent, mouse: &Sender<tmux::MouseReq>) -> Opt
             tmux::send_key(&a.pane_id, &key);
         }
         return None;
+    }
+    if app.confirm {
+        return match k.code {
+            KeyCode::Enter => {
+                app.confirm = false;
+                Some(Action::Remove)
+            }
+            KeyCode::Esc => {
+                app.confirm = false;
+                None
+            }
+            KeyCode::Char('c') if ctrl => Some(Action::Quit),
+            // Anything else leaves the question up.
+            _ => None,
+        };
     }
     if app.help {
         // Any key closes the help; ctrl+c still quits.
@@ -293,7 +313,8 @@ fn handle_key(app: &mut App, k: KeyEvent, mouse: &Sender<tmux::MouseReq>) -> Opt
         KeyCode::Char('v') => return Some(Action::Nvim),
         KeyCode::Char('t') => return Some(Action::Shell),
         KeyCode::Char('g') => return Some(Action::Pr),
-        KeyCode::Char('r') => return Some(Action::Remove),
+        // Only a worktree agent: the main checkout and an empty session have nothing to remove.
+        KeyCode::Char('r') => app.confirm = app.selected().is_some_and(|a| !a.session_only && !a.is_main_checkout()),
         KeyCode::Char('n') => return Some(Action::New),
         KeyCode::Char('?') => app.help = true,
         KeyCode::Char('q') => return Some(Action::Quit),
@@ -362,24 +383,24 @@ fn run_external(action: &Action, a: &Agent) {
                 ask("gh could not open a PR, press enter to go back");
             }
         }
-        Action::Remove if a.is_main_checkout() => {
-            if ask(&format!("Close agent {} (main checkout, no worktree to remove)? [y/N] ", a.name())) == "y" {
-                tmux::tmux(&["kill-pane", "-t", &a.pane_id]);
-            }
-        }
-        Action::Remove => {
-            // workmux asks for confirmation and warns about uncommitted changes itself.
-            let ok = Command::new("workmux")
-                .args(["remove", &a.worktree])
-                .current_dir(a.project_path.as_deref().unwrap_or(workdir))
-                .status()
-                .is_ok_and(|s| s.success());
-            if !ok {
-                ask("workmux remove failed, press enter to go back");
-            }
-        }
-        Action::Quit | Action::Jump | Action::New => {}
+        Action::Quit | Action::Jump | Action::New | Action::Remove => {}
     }
+}
+
+/// Remove the agent's worktree, window and branch, already confirmed in the dashboard.
+fn remove(a: &Agent) -> Result<(), String> {
+    let dir = a.project_path.as_deref().or(a.workdir.as_deref()).unwrap_or(".");
+    let out = Command::new("workmux")
+        .args(["remove", "--force", &a.worktree])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("remove: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    Err(format!("remove: {}", err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("exited with an error")))
 }
 
 /// `prog` in `workdir` with its direnv environment loaded, as a shell there would have it. Runs
@@ -403,4 +424,28 @@ fn ask(prompt: &str) -> String {
     let mut line = String::new();
     let _ = std::io::stdin().lock().read_line(&mut line);
     line.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_asks_first() {
+        let (tx, _rx) = mpsc::channel();
+        let key = |app: &mut App, code| handle_key(app, KeyEvent::from(code), &tx);
+        let wt = Agent { worktree: "wt".into(), ..Default::default() };
+        let mut app = App { agents: vec![wt], ..Default::default() };
+        assert!(key(&mut app, KeyCode::Char('r')).is_none() && app.confirm);
+        // Other keys leave the question up; esc dismisses it.
+        assert!(key(&mut app, KeyCode::Char('j')).is_none() && app.confirm);
+        assert!(key(&mut app, KeyCode::Esc).is_none() && !app.confirm);
+        key(&mut app, KeyCode::Char('r'));
+        assert!(matches!(key(&mut app, KeyCode::Enter), Some(Action::Remove)) && !app.confirm);
+        // The main checkout has no worktree to remove: no question.
+        let main = Agent { workdir: Some("/p".into()), project_path: Some("/p".into()), ..Default::default() };
+        let mut app = App { agents: vec![main], ..Default::default() };
+        key(&mut app, KeyCode::Char('r'));
+        assert!(!app.confirm);
+    }
 }

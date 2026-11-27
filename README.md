@@ -29,7 +29,7 @@ In the list:
 | `v` | Open nvim in the agent's working directory |
 | `t` | Open a shell in the agent's working directory; `exit` comes back |
 | `g` | Open the branch's GitHub PR in the browser, or the page to create one |
-| `r` | Remove the agent and its worktree (asks first) |
+| `r` | Remove the agent and its worktree (`enter` confirms, `esc` cancels; not in the main checkout) |
 | `n` | Start a new agent in a new window right after the selected agent's, in the same session, in the repo's main checkout, and enter insert mode |
 | `?` | Show all keys |
 | `q`, `ctrl+c` | Quit |

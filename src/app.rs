@@ -378,6 +378,8 @@ pub struct App {
     pub insert: bool,
     /// The key help popover is open.
     pub help: bool,
+    /// The remove confirmation is open for the selected agent.
+    pub confirm: bool,
     pub preview: Option<Preview>,
     /// A new agent's placeholder, listed until workmux lists its pane.
     pub pending: Option<Agent>,

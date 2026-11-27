@@ -18,7 +18,7 @@ const KEYS: &[(&str, &str)] = &[
     ("v", "nvim in the agent's workdir"),
     ("t", "shell in the agent's workdir (exit to come back)"),
     ("g", "open the branch's PR on GitHub"),
-    ("r", "remove the agent and its worktree"),
+    ("r", "remove the agent and its worktree (enter confirms)"),
     ("n", "new agent in a new window of this session"),
     ("?", "show this help"),
     ("q ctrl+c", "quit"),
@@ -68,28 +68,35 @@ pub fn draw(f: &mut Frame, app: &App) {
     let divider = Rect { x: inner.x - 1, width: 1, ..area };
     f.render_widget(Block::new().borders(Borders::LEFT).border_style(style), divider);
 
-    let Some(p) = app.preview.as_ref().filter(|p| Some(&p.pane) == app.selected().map(|a| &a.pane_id)) else {
-        return;
-    };
-    f.render_widget(&p.text, inner);
-    if let Some((x, y)) = p.cursor.filter(|_| app.insert)
-        && x < inner.width
-        && y < inner.height
-    {
-        f.set_cursor_position((inner.x + x, inner.y + y));
+    if let Some(p) = app.preview.as_ref().filter(|p| Some(&p.pane) == app.selected().map(|a| &a.pane_id)) {
+        f.render_widget(&p.text, inner);
+        if let Some((x, y)) = p.cursor.filter(|_| app.insert)
+            && x < inner.width
+            && y < inner.height
+        {
+            f.set_cursor_position((inner.x + x, inner.y + y));
+        }
     }
     if app.help {
-        draw_help(f, area);
+        let text = KEYS.iter().map(|(k, what)| format!(" {k:<9} {what}")).collect();
+        draw_popup(f, area, " keys · any key closes ", text);
+    }
+    if let Some(a) = app.selected().filter(|_| app.confirm) {
+        let text = vec![
+            format!(" Remove {}?", a.name()),
+            " Deletes its worktree, branch and window, uncommitted changes too.".into(),
+        ];
+        draw_popup(f, area, " enter removes · esc cancels ", text);
     }
 }
 
-/// Centered box listing every key; any key closes it.
-fn draw_help(f: &mut Frame, area: Rect) {
-    let text: Vec<String> = KEYS.iter().map(|(k, what)| format!(" {k:<9} {what}")).collect();
-    let width = (text.iter().map(|l| l.chars().count()).max().unwrap_or(0) as u16 + 3).min(area.width);
+/// Centered box of `text` lines under `title`.
+fn draw_popup(f: &mut Frame, area: Rect, title: &str, text: Vec<String>) {
+    let longest = text.iter().map(|l| l.chars().count()).chain([title.chars().count()]).max().unwrap_or(0);
+    let width = (longest as u16 + 3).min(area.width);
     let height = (text.len() as u16 + 2).min(area.height);
     let r = Rect { x: area.x + (area.width - width) / 2, y: area.y + (area.height - height) / 2, width, height };
-    let block = Block::bordered().border_type(BorderType::Rounded).title(" keys · any key closes ");
+    let block = Block::bordered().border_type(BorderType::Rounded).title(title);
     f.render_widget(Clear, r);
     f.render_widget(Paragraph::new(text.join("\n")).block(block), r);
 }
