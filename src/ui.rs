@@ -82,10 +82,12 @@ pub fn draw(f: &mut Frame, app: &App) {
         draw_popup(f, area, " keys · any key closes ", text);
     }
     if let Some(a) = app.selected().filter(|_| app.confirm) {
-        let text = vec![
-            format!(" Remove {}?", a.name()),
-            " Deletes its worktree, branch and window, uncommitted changes too.".into(),
-        ];
+        let what = if a.is_main_checkout() {
+            "Closes its pane. The main checkout stays."
+        } else {
+            "Deletes its worktree, branch and window, uncommitted changes too."
+        };
+        let text = vec![format!(" Remove {}?", a.name()), format!(" {what}")];
         draw_popup(f, area, " enter removes · esc cancels ", text);
     }
 }

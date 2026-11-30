@@ -313,8 +313,8 @@ fn handle_key(app: &mut App, k: KeyEvent, mouse: &Sender<tmux::MouseReq>) -> Opt
         KeyCode::Char('v') => return Some(Action::Nvim),
         KeyCode::Char('t') => return Some(Action::Shell),
         KeyCode::Char('g') => return Some(Action::Pr),
-        // Only a worktree agent: the main checkout and an empty session have nothing to remove.
-        KeyCode::Char('r') => app.confirm = app.selected().is_some_and(|a| !a.session_only && !a.is_main_checkout()),
+        // An empty session has no agent to remove; its pane is yours.
+        KeyCode::Char('r') => app.confirm = app.selected().is_some_and(|a| !a.session_only),
         KeyCode::Char('n') => return Some(Action::New),
         KeyCode::Char('?') => app.help = true,
         KeyCode::Char('q') => return Some(Action::Quit),
@@ -387,8 +387,13 @@ fn run_external(action: &Action, a: &Agent) {
     }
 }
 
-/// Remove the agent's worktree, window and branch, already confirmed in the dashboard.
+/// Remove the agent's worktree, window and branch, already confirmed in the dashboard. In the
+/// main checkout there is no worktree, so just close the agent's pane.
 fn remove(a: &Agent) -> Result<(), String> {
+    if a.is_main_checkout() {
+        tmux::tmux(&["kill-pane", "-t", &a.pane_id]);
+        return Ok(());
+    }
     let dir = a.project_path.as_deref().or(a.workdir.as_deref()).unwrap_or(".");
     let out = Command::new("workmux")
         .args(["remove", "--force", &a.worktree])
@@ -442,9 +447,9 @@ mod tests {
         assert!(key(&mut app, KeyCode::Esc).is_none() && !app.confirm);
         key(&mut app, KeyCode::Char('r'));
         assert!(matches!(key(&mut app, KeyCode::Enter), Some(Action::Remove)) && !app.confirm);
-        // The main checkout has no worktree to remove: no question.
-        let main = Agent { workdir: Some("/p".into()), project_path: Some("/p".into()), ..Default::default() };
-        let mut app = App { agents: vec![main], ..Default::default() };
+        // An empty session has no agent to remove: no question.
+        let empty = Agent { session_only: true, ..Default::default() };
+        let mut app = App { agents: vec![empty], ..Default::default() };
         key(&mut app, KeyCode::Char('r'));
         assert!(!app.confirm);
     }
