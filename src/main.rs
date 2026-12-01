@@ -158,6 +158,9 @@ fn run() -> Result<()> {
                 Msg::Term(Event::Key(k)) if k.kind != KeyEventKind::Release => {
                     action = handle_key(&mut app, k, &mouse_tx)
                 }
+                Msg::Term(Event::Paste(text)) if app.ticket.is_some() => {
+                    app.ticket.as_mut().unwrap().extend(text.chars().filter(|c| !c.is_whitespace()))
+                }
                 Msg::Term(Event::Paste(text)) if app.insert => {
                     if let Some(a) = app.selected() {
                         tmux::paste(&a.pane_id, &text);
