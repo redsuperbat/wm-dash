@@ -20,6 +20,7 @@ const KEYS: &[(&str, &str)] = &[
     ("g", "open the branch's PR on GitHub"),
     ("r", "remove the agent and its worktree (enter confirms)"),
     ("n", "new agent in a new window of this session"),
+    ("N", "new agent in a worktree on a Linear ticket"),
     ("?", "show this help"),
     ("q ctrl+c", "quit"),
 ];
@@ -89,6 +90,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         };
         let text = vec![format!(" Remove {}?", a.name()), format!(" {what}")];
         draw_popup(f, area, " enter removes · esc cancels ", text);
+    }
+    if let Some(id) = &app.ticket {
+        draw_popup(f, area, " Linear ticket · enter starts · esc cancels ", vec![format!(" {id}█")]);
     }
 }
 

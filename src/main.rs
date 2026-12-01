@@ -41,6 +41,8 @@ enum Action {
     Shell,
     Pr,
     Remove,
+    /// Start an agent on this Linear ticket.
+    Linear(String),
     New,
 }
 
@@ -117,6 +119,7 @@ fn run() -> Result<()> {
             }
         }
     });
+    let err_tx = tx.clone();
     std::thread::spawn(move || input_worker(tx, pause_rx));
     let (mouse_tx, mouse_rx) = mpsc::channel();
     std::thread::spawn(move || tmux::mouse_worker(mouse_rx));
@@ -229,6 +232,17 @@ fn run() -> Result<()> {
                 // Shown in the footer until the next poll.
                 Err(e) => app.error = Some(e),
             },
+            (Some(Action::Linear(id)), Some(a)) => {
+                // In the background: fetching and setting up the worktree take a while.
+                let dir = a.project_path.or(a.workdir).unwrap_or_else(|| ".".into());
+                let (tx, refresh) = (err_tx.clone(), refresh_tx.clone());
+                std::thread::spawn(move || {
+                    if let Err(e) = linear(&dir, &id) {
+                        let _ = tx.send(Msg::ListError(e));
+                    }
+                    let _ = refresh.send(());
+                });
+            }
             (Some(action), Some(a)) => {
                 suspend(&mut terminal, &pause_tx, || run_external(&action, &a))?;
                 let _ = refresh_tx.send(());
@@ -278,6 +292,22 @@ fn handle_key(app: &mut App, k: KeyEvent, mouse: &Sender<tmux::MouseReq>) -> Opt
             _ => None,
         };
     }
+    if let Some(id) = &mut app.ticket {
+        match k.code {
+            KeyCode::Enter => {
+                let id = app.ticket.take().unwrap_or_default();
+                return (!id.trim().is_empty()).then(|| Action::Linear(id.trim().to_string()));
+            }
+            KeyCode::Esc => app.ticket = None,
+            KeyCode::Char('c') if ctrl => return Some(Action::Quit),
+            KeyCode::Backspace => {
+                id.pop();
+            }
+            KeyCode::Char(c) if !ctrl => id.push(c),
+            _ => {}
+        }
+        return None;
+    }
     if app.help {
         // Any key closes the help; ctrl+c still quits.
         app.help = false;
@@ -316,6 +346,7 @@ fn handle_key(app: &mut App, k: KeyEvent, mouse: &Sender<tmux::MouseReq>) -> Opt
         // An empty session has no agent to remove; its pane is yours.
         KeyCode::Char('r') => app.confirm = app.selected().is_some_and(|a| !a.session_only),
         KeyCode::Char('n') => return Some(Action::New),
+        KeyCode::Char('N') => app.ticket = app.selected().map(|_| String::new()),
         KeyCode::Char('?') => app.help = true,
         KeyCode::Char('q') => return Some(Action::Quit),
         _ => {}
@@ -383,7 +414,7 @@ fn run_external(action: &Action, a: &Agent) {
                 ask("gh could not open a PR, press enter to go back");
             }
         }
-        Action::Quit | Action::Jump | Action::New | Action::Remove => {}
+        Action::Quit | Action::Jump | Action::New | Action::Remove | Action::Linear(_) => {}
     }
 }
 
@@ -401,11 +432,41 @@ fn remove(a: &Agent) -> Result<(), String> {
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| format!("remove: {e}"))?;
+    checked("remove", &out)
+}
+
+/// Start an agent on a Linear ticket, which it reads with its own Linear MCP tools. The branch is
+/// the ticket id, so Linear links it and its PR to the ticket. It branches from the remote's
+/// default branch, fetched first, so it starts from what is merged rather than a stale main.
+fn linear(dir: &str, id: &str) -> Result<(), String> {
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(dir).output().ok();
+        out.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    git(&["fetch", "origin"]).ok_or("git fetch origin failed")?;
+    let base = git(&["rev-parse", "--abbrev-ref", "origin/HEAD"]).unwrap_or_else(|| "origin/main".into());
+    let id = id.to_uppercase();
+    let prompt = format!(
+        "Read Linear ticket {id} with your Linear MCP tools, including its comments. Assign it to me, \
+         set it to In Progress, then fix it. Do not commit your work or open a PR: I will review it first."
+    );
+    let out = Command::new("workmux")
+        .args(["add", "--base", &base, "-p", &prompt, &id.to_lowercase()])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("workmux add: {e}"))?;
+    checked("workmux add", &out)
+}
+
+/// Ok if the command succeeded, else its last line of output, stderr first, for the footer.
+fn checked(what: &str, out: &std::process::Output) -> Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    let err = String::from_utf8_lossy(&out.stderr);
-    Err(format!("remove: {}", err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("exited with an error")))
+    let (err, std) = (String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
+    let last = |s: &str| s.lines().rfind(|l| !l.trim().is_empty()).map(str::to_string);
+    Err(format!("{what}: {}", last(&err).or(last(&std)).unwrap_or("exited with an error".into())))
 }
 
 /// `prog` in `workdir` with its direnv environment loaded, as a shell there would have it. Runs
@@ -452,5 +513,26 @@ mod tests {
         let mut app = App { agents: vec![empty], ..Default::default() };
         key(&mut app, KeyCode::Char('r'));
         assert!(!app.confirm);
+    }
+
+    #[test]
+    fn ticket_input() {
+        let (tx, _rx) = mpsc::channel();
+        let key = |app: &mut App, code| handle_key(app, KeyEvent::from(code), &tx);
+        let mut app = App { agents: vec![Agent::default()], ..Default::default() };
+        key(&mut app, KeyCode::Char('N'));
+        // Keys type into the box rather than act: q does not quit.
+        for c in "NOR-12q".chars() {
+            assert!(key(&mut app, KeyCode::Char(c)).is_none());
+        }
+        key(&mut app, KeyCode::Backspace);
+        assert!(matches!(key(&mut app, KeyCode::Enter), Some(Action::Linear(id)) if id == "NOR-12"));
+        assert!(app.ticket.is_none());
+        // Empty or cancelled starts nothing.
+        key(&mut app, KeyCode::Char('N'));
+        assert!(key(&mut app, KeyCode::Enter).is_none() && app.ticket.is_none());
+        key(&mut app, KeyCode::Char('N'));
+        key(&mut app, KeyCode::Char('x'));
+        assert!(key(&mut app, KeyCode::Esc).is_none() && app.ticket.is_none());
     }
 }

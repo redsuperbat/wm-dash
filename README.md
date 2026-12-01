@@ -31,6 +31,7 @@ In the list:
 | `g` | Open the branch's GitHub PR in the browser, or the page to create one |
 | `r` | Remove the agent and its worktree (`enter` confirms, `esc` cancels); in the main checkout, just close its pane |
 | `n` | Start a new agent in a new window right after the selected agent's, in the same session, in the repo's main checkout, and enter insert mode |
+| `N` | Ask for a Linear ticket ID, like `NOR-123`, and start an agent on it in the background, in a new worktree on branch `nor-123`, branched from the freshly fetched remote default branch. The agent reads the ticket with its Linear MCP tools, assigns it to you and sets it In Progress, but does not commit or open a PR. Errors show in the footer |
 | `?` | Show all keys |
 | `q`, `ctrl+c` | Quit |
 

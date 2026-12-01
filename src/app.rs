@@ -380,6 +380,8 @@ pub struct App {
     pub help: bool,
     /// The remove confirmation is open for the selected agent.
     pub confirm: bool,
+    /// The Linear ticket input is open: what has been typed so far.
+    pub ticket: Option<String>,
     pub preview: Option<Preview>,
     /// A new agent's placeholder, listed until workmux lists its pane.
     pub pending: Option<Agent>,
