@@ -441,6 +441,7 @@ fn remove(a: &Agent) -> Result<(), String> {
 /// Start an agent on a Linear ticket, which it reads with its own Linear MCP tools. The branch is
 /// the ticket id, so Linear links it and its PR to the ticket. It branches from the remote's
 /// default branch, fetched first, so it starts from what is merged rather than a stale main.
+/// Its window opens in the background, so the dashboard keeps focus.
 fn linear(dir: &str, id: &str) -> Result<(), String> {
     let git = |args: &[&str]| {
         let out = Command::new("git").args(args).current_dir(dir).output().ok();
@@ -454,7 +455,7 @@ fn linear(dir: &str, id: &str) -> Result<(), String> {
          set it to In Progress, then fix it. Do not commit your work or open a PR: I will review it first."
     );
     let out = Command::new("workmux")
-        .args(["add", "--base", &base, "-p", &prompt, &id.to_lowercase()])
+        .args(["add", "--background", "--base", &base, "-p", &prompt, &id.to_lowercase()])
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .output()
