@@ -153,7 +153,15 @@ fn run() -> Result<()> {
                     app.set_agents(agents)
                 }
                 Msg::ListError(e) => app.error = Some(e),
-                Msg::Preview(p) => app.preview = Some(p),
+                Msg::Preview(p) => {
+                    // Repaint everything on a switch. ratatui only redraws cells it thinks
+                    // changed, and the terminal can disagree with it on how wide a character is
+                    // (emoji like ⚠️ under tmux), so cells of the old pane would stay behind.
+                    if app.preview.as_ref().is_none_or(|old| old.pane != p.pane) {
+                        terminal.clear()?;
+                    }
+                    app.preview = Some(p)
+                }
                 Msg::Tick => tick = true,
                 Msg::Term(Event::Key(k)) if k.kind != KeyEventKind::Release => {
                     action = handle_key(&mut app, k, &mouse_tx)
